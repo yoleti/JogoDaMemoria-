@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Jogo da Memória (Simplificado)</title>
+  <style>
+    :root{
+      --bg:#0f172a; --card-back:#111827; --card-front:#ffffff;
+      --accent:#06b6d4;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+      background:linear-gradient(180deg,#020617 0%, #07103a 100%); font-family:Inter,system-ui,Segoe UI,Roboto,Arial; color:#e6eef8;
+    }
+    .wrap{width:min(980px,94vw); padding:24px}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+    h1{font-size:1.25rem;margin:0}
+    .controls{display:flex;gap:12px;align-items:center}
+    button{background:var(--accent);border:0;padding:8px 12px;border-radius:10px;color:#022;cursor:pointer;font-weight:600}
+    .stats{font-size:0.9rem;color:#cfe8f2}
+
+    /* board */
+    .board{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+    .card{
+      perspective:900px; width:100%; aspect-ratio: 3/4; cursor:pointer; position:relative; border-radius:12px;
+    }
+    .card-inner{position:absolute;inset:0;transition:transform .55s;transform-style:preserve-3d;border-radius:12px}
+    .card.flip .card-inner{transform:rotateY(180deg)}
+
+    .card-face{position:absolute;inset:0;border-radius:12px;display:flex;align-items:center;justify-content:center;backface-visibility:hidden}
+    .front{background:linear-gradient(180deg,#fff 0%, #f3f4f6 100%); color:#0b1220; transform:rotateY(180deg); font-size:2.8rem}
+    .back{background:linear-gradient(180deg,var(--card-back),#0b1220); border:2px solid rgba(255,255,255,0.04);}
+
+    /* emoji styling inside front */
+    .emoji{font-size:2.4rem; filter:drop-shadow(0 6px 8px rgba(2,6,23,.5));}
+
+    /* matched state */
+    .card.matched{opacity:0.85; pointer-events:none; transform:scale(.995)}
+
+    /* mensagem de parabéns */
+    #congrats {
+      display: none;
+      text-align: center;
+      font-size: 1.4rem;
+      font-weight: bold;
+      color: #06b6d4;
+      margin-top: 20px;
+      animation: fadeIn 1s ease-in-out;
+    }
+
+    @keyframes fadeIn {
+      from {opacity: 0; transform: scale(0.95);}
+      to {opacity: 1; transform: scale(1);}
+    }
+
+    @media (max-width:520px){
+      .board{grid-template-columns:repeat(3,1fr)}
+      .controls{flex-direction:column;align-items:flex-start}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Jogo da Memória — Tema: ícones/tech</h1>
+      <div class="controls">
+        <div class="stats">Movimentos: <span id="moves">0</span> · Pares: <span id="pairs">0</span>/8</div>
+        <button id="restart">Reiniciar</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="board" id="board" aria-live="polite"></section>
+      <div id="congrats">🎉 Parabéns! Você completou o jogo! 🎉</div>
+    </main>
+  </div>
+
+  <script>
+    const icons = ['🐦','📸','📘','▶️','💻','🎮','🔔','🧩'];
+
+    const boardEl = document.getElementById('board');
+    const movesEl = document.getElementById('moves');
+    const pairsEl = document.getElementById('pairs');
+    const restartBtn = document.getElementById('restart');
+    const congratsEl = document.getElementById('congrats');
+
+    let deck = [];
+    let firstCard = null;
+    let secondCard = null;
+    let lockBoard = false;
+    let moves = 0;
+    let matchedPairs = 0;
+
+    function init(){
+      deck = [...icons, ...icons].map((val, idx) => ({id: idx + '-' + val, val}));
+      shuffle(deck);
+      renderDeck();
+      moves = 0; matchedPairs = 0; updateStats();
+      firstCard = null; secondCard = null; lockBoard = false;
+      congratsEl.style.display = 'none';
+    }
+
+    function shuffle(array){
+      for(let i = array.length - 1; i > 0; i--){
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+      }
+    }
+
+    function renderDeck(){
+      boardEl.innerHTML = '';
+      deck.forEach((cardData, index) => {
+        const card = document.createElement('button');
+        card.className = 'card';
+        card.dataset.value = cardData.val;
+        card.dataset.index = index;
+        card.innerHTML = `
+          <div class="card-inner">
+            <div class="card-face back"></div>
+            <div class="card-face front"><span class="emoji">${escapeHtml(cardData.val)}</span></div>
+          </div>`;
+        card.addEventListener('click', onCardClick);
+        boardEl.appendChild(card);
+      });
+    }
+
+    function onCardClick(e){
+      if(lockBoard) return;
+      const clicked = e.currentTarget;
+      if(clicked === firstCard) return;
+      flip(clicked);
+
+      if(!firstCard){
+        firstCard = clicked;
+        return;
+      }
+
+      secondCard = clicked;
+      moves++;
+      updateStats();
+      checkForMatch();
+    }
+
+    function flip(card){card.classList.add('flip');}
+    function unflip(card){card.classList.remove('flip');}
+
+    function checkForMatch(){
+      const isMatch = firstCard.dataset.value === secondCard.dataset.value;
+      if(isMatch){
+        disableMatched();
+        matchedPairs++;
+        updateStats();
+        resetTurn(false);
+        if(matchedPairs === icons.length) setTimeout(endGame, 350);
+      } else {
+        lockBoard = true;
+        setTimeout(() => {
+          unflip(firstCard);
+          unflip(secondCard);
+          resetTurn(true);
+        }, 700);
+      }
+    }
+
+    function disableMatched(){
+      firstCard.classList.add('matched');
+      secondCard.classList.add('matched');
+      firstCard.removeEventListener('click', onCardClick);
+      secondCard.removeEventListener('click', onCardClick);
+    }
+
+    function resetTurn(){
+      [firstCard, secondCard] = [null, null];
+      lockBoard = false;
+    }
+
+    function updateStats(){
+      movesEl.textContent = moves;
+      pairsEl.textContent = matchedPairs;
+    }
+
+    function endGame(){
+      congratsEl.style.display = 'block';
+      alert(`Parabéns! Você encontrou todos os pares em ${moves} movimentos.`);
+    }
+
+    restartBtn.addEventListener('click', init);
+
+    function escapeHtml(s){
+      return s.replace(/[&<>\"']/g, function(c){
+        return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c];
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
